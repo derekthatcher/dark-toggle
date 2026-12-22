@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+._*
+
+# Windows / Linux
+Thumbs.db
+Desktop.ini
+*~
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Chrome extension packaging & keys
+*.crx
+*.pem
+*.zip
+
+# Logs
+*.log
