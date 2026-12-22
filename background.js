@@ -8,7 +8,7 @@ const pendingTabs = new Set();
  * Builds the session storage key for a given tab identifier.
  *
  * Concatenates the shared prefix with the numeric tab ID so each tab stores
- * its emulated scheme independently and avoids read-modify-write races across
+ * its active scheme independently and avoids read-modify-write races across
  * tabs. Returns the key string used by getTabScheme and setTabScheme.
  */
 function getSchemeStorageKey(tabId) {
@@ -16,7 +16,7 @@ function getSchemeStorageKey(tabId) {
 }
 
 /**
- * Retrieves the currently emulated colour scheme for a tab.
+ * Retrieves the currently applied colour scheme for a tab.
  *
  * Reads the tab's entry from chrome.storage.session so state survives MV3
  * service worker restarts. Returns 'dark', 'light', or 'default' if no
@@ -30,12 +30,12 @@ async function getTabScheme(tabId) {
 }
 
 /**
- * Persists or clears the emulated colour scheme for a tab.
+ * Persists or clears the applied colour scheme for a tab.
  *
  * Removes the tab's session storage entry when the scheme is 'default', or
  * writes the active override ('dark' or 'light') otherwise. Returns a promise
  * that resolves once storage is updated. Used by toggleColorScheme and the
- * detach and tab-removal listeners.
+ * tab lifecycle listeners.
  */
 async function setTabScheme(tabId, scheme) {
   const key = getSchemeStorageKey(tabId);
@@ -47,15 +47,25 @@ async function setTabScheme(tabId, scheme) {
 }
 
 /**
- * Checks whether the debugger is currently attached to a tab.
+ * Sends a colour scheme change to a tab, injecting content.js if needed.
  *
- * Queries chrome.debugger.getTargets and checks for an attached target with a
- * matching tab ID. Returns true if attached, or false otherwise. Used by
- * toggleColorScheme to avoid double-attaching or detaching an unattached tab.
+ * Attempts to message the already-injected content script first; if no
+ * receiver is present on the tab, injects content.js via chrome.scripting and
+ * retries once. Returns the response object containing ok, matchedRules, and
+ * usedColorScheme. Used by toggleColorScheme.
  */
-async function isDebuggerAttached(tabId) {
-  const targets = await chrome.debugger.getTargets();
-  return targets.some((target) => target.tabId === tabId && target.attached);
+async function sendSchemeToTab(tabId, scheme) {
+  const message = { type: 'SET_COLOUR_SCHEME', scheme };
+
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js']
+    });
+    return await chrome.tabs.sendMessage(tabId, message);
+  }
 }
 
 /**
@@ -63,20 +73,26 @@ async function isDebuggerAttached(tabId) {
  *
  * Sets the badge text, background colour, text colour (for contrast), and
  * hover tooltip to match the active colour scheme, or clears them for
- * 'default'. Errors are swallowed safely in case the tab is closing or an
- * older Chrome build lacks setBadgeTextColor. Returns a promise that resolves
- * once the updates complete. Used by toggleColorScheme and the onDetach
- * listener.
+ * 'default'. Adds a note to the tooltip when no accessible
+ * prefers-color-scheme rules or dual color-scheme support were found. Errors
+ * are swallowed safely in case the tab is closing or an older Chrome build
+ * lacks setBadgeTextColor. Returns a promise that resolves once complete.
+ * Used by toggleColorScheme and the tabs.onUpdated listener.
  */
-async function updateActionBadge(tabId, scheme) {
+async function updateActionBadge(tabId, scheme, details) {
   try {
+    const noRulesFound =
+      details && details.matchedRules === 0 && !details.usedColorScheme;
+
     if (scheme === 'dark') {
       await chrome.action.setBadgeText({ tabId, text: 'D' });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: '#1e293b' });
       await chrome.action.setBadgeTextColor({ tabId, color: '#f8fafc' });
       await chrome.action.setTitle({
         tabId,
-        title: 'Colour scheme: Dark (click for Light)'
+        title: noRulesFound
+          ? 'Colour scheme: Dark — no accessible prefers-color-scheme rules found (click for Light)'
+          : 'Colour scheme: Dark (click for Light)'
       });
       return;
     }
@@ -87,7 +103,9 @@ async function updateActionBadge(tabId, scheme) {
       await chrome.action.setBadgeTextColor({ tabId, color: '#0f172a' });
       await chrome.action.setTitle({
         tabId,
-        title: 'Colour scheme: Light (click for Default)'
+        title: noRulesFound
+          ? 'Colour scheme: Light — no accessible prefers-color-scheme rules found (click for Default)'
+          : 'Colour scheme: Light (click for Default)'
       });
       return;
     }
@@ -100,20 +118,19 @@ async function updateActionBadge(tabId, scheme) {
 }
 
 /**
- * Cycles the emulated prefers-color-scheme state for a tab.
+ * Cycles the prefers-color-scheme override for the active tab.
  *
- * Steps through default -> dark -> light -> default using CDP's
- * Emulation.setEmulatedMedia command, guarded by a per-tab in-flight lock.
- * Attaches or detaches the debugger based on live target state, persists the
- * active scheme in session storage, updates the toolbar badge, and cleans up
- * safely on errors. Returns a promise that resolves when the toggle completes.
- * Used as the chrome.action.onClicked handler (which also handles the
- * _execute_action keyboard shortcut).
+ * Steps through default -> dark -> light -> default by rewriting CSS rules
+ * inside the active tab via content.js, guarded by a per-tab in-flight lock.
+ * Persists the active scheme in session storage, updates the toolbar badge,
+ * and cleans up safely on errors such as restricted chrome:// or Web Store
+ * pages. Returns a promise that resolves when the toggle completes. Used as
+ * the chrome.action.onClicked handler (which also handles the _execute_action
+ * keyboard shortcut).
  */
 async function toggleColorScheme(tab) {
   if (!tab || !tab.id || pendingTabs.has(tab.id)) return;
   const tabId = tab.id;
-  const target = { tabId };
 
   pendingTabs.add(tabId);
 
@@ -121,37 +138,14 @@ async function toggleColorScheme(tab) {
     // Cycle: default -> dark -> light -> default
     const current = await getTabScheme(tabId);
     const next = current === 'dark' ? 'light' : current === 'light' ? 'default' : 'dark';
-    const attached = await isDebuggerAttached(tabId);
-
-    if (next === 'default') {
-      if (attached) {
-        await chrome.debugger.sendCommand(target, 'Emulation.setEmulatedMedia', {
-          features: [{ name: 'prefers-color-scheme', value: '' }]
-        });
-        await chrome.debugger.detach(target);
-      }
-      await setTabScheme(tabId, 'default');
-      await updateActionBadge(tabId, 'default');
-      return;
-    }
-
-    // Attach debugger only if it is not already attached to this tab
-    if (!attached) {
-      await chrome.debugger.attach(target, '1.3');
-    }
-
-    await chrome.debugger.sendCommand(target, 'Emulation.setEmulatedMedia', {
-      features: [{ name: 'prefers-color-scheme', value: next }]
-    });
+    const result = await sendSchemeToTab(tabId, next);
 
     await setTabScheme(tabId, next);
 
     // Visual badge indicator and tooltip on the toolbar icon
-    await updateActionBadge(tabId, next);
+    await updateActionBadge(tabId, next, result);
   } catch (err) {
-    console.warn('Debugger error (e.g. restricted chrome:// page or DevTools open):', err);
-    // Best-effort detach so a partial failure does not leave the banner open
-    await chrome.debugger.detach(target).catch(() => {});
+    console.warn('Unable to toggle colour scheme (e.g. restricted chrome:// or Web Store page):', err);
     await setTabScheme(tabId, 'default').catch(() => {});
     await updateActionBadge(tabId, 'default');
   } finally {
@@ -162,13 +156,12 @@ async function toggleColorScheme(tab) {
 // Handle toolbar button click and the _execute_action keyboard shortcut
 chrome.action.onClicked.addListener(toggleColorScheme);
 
-// Clean up state if the user dismisses the debugger banner or DevTools takes over
-chrome.debugger.onDetach.addListener(async (source, reason) => {
-  if (!source.tabId) return;
-  await setTabScheme(source.tabId, 'default').catch(() => {});
-  if (reason !== 'target_closed') {
-    await updateActionBadge(source.tabId, 'default');
-  }
+// Reset state on navigation or reload because injected CSSOM changes are discarded
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status !== 'loading') return;
+  pendingTabs.delete(tabId);
+  setTabScheme(tabId, 'default').catch(() => {});
+  updateActionBadge(tabId, 'default');
 });
 
 // Clean up state when a tab is closed

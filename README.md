@@ -1,14 +1,15 @@
 # Colour Scheme Toggle
 
-A lightweight Manifest V3 Chrome extension for toggling `prefers-color-scheme` (`dark` / `light` / `default`) on the current tab via the Chrome DevTools Protocol (`Emulation.setEmulatedMedia`). No build step, bundler, or external dependencies required.
+A lightweight Manifest V3 Chrome extension that toggles `prefers-color-scheme` (`dark` / `light` / `default`) by rewriting CSS rules directly on the active tab — no `chrome.debugger` permission and no browser debugging banner. No build step, bundler, or external dependencies required.
 
 ## Features
 
 - **Per-tab cycling:** steps through `default → dark → light → default` independently on each tab.
-- **Toolbar badge and tooltip:** displays a colour-coded `D` / `L` badge and hover tooltip reflecting the current override.
+- **No debugging banner:** rewrites accessible CSS rules via `activeTab` and `scripting` instead of attaching `chrome.debugger`.
+- **Broad CSS coverage:** handles `@media`, `@import`, nested CSS rules (`@supports`, `@layer`, `@container`, native nesting), `adoptedStyleSheets`, `<link>` / `<style>` / `<source>` `media` attributes, and pages declaring `color-scheme: light dark` (including `light-dark()`).
+- **Toolbar badge and tooltip:** displays a colour-coded `D` / `L` badge and hover tooltip reflecting the current override, noting when no accessible `prefers-color-scheme` rules were found.
 - **Keyboard shortcut:** `Command+Shift+Y` on macOS or `Ctrl+Shift+Y` on Windows and Linux.
-- **Service worker resilient:** persists per-tab state in `chrome.storage.session` and checks live debugger targets so MV3 worker restarts do not leave tabs out of sync.
-- **Safe cleanup:** detaches the debugger cleanly when returning to `default`, handles rapid clicks with a per-tab lock, and resets state if DevTools takes over or the tab closes.
+- **Service worker resilient:** persists per-tab state in `chrome.storage.session`, guards rapid clicks with a per-tab lock, and resets automatically when a tab reloads or navigates.
 
 ## Installation
 
@@ -20,7 +21,7 @@ A lightweight Manifest V3 Chrome extension for toggling `prefers-color-scheme` (
 
 ## Usage
 
-Click the toolbar icon or press `Command+Shift+Y` (`Ctrl+Shift+Y` on Windows/Linux) to cycle the active tab's emulated `prefers-color-scheme` media feature. You can customise the shortcut at `chrome://extensions/shortcuts`.
+Click the toolbar icon or press `Command+Shift+Y` (`Ctrl+Shift+Y` on Windows/Linux) to cycle the active tab's `prefers-color-scheme` rules. You can customise the shortcut at `chrome://extensions/shortcuts`.
 
 | Badge | State | Tooltip |
 | --- | --- | --- |
@@ -30,16 +31,18 @@ Click the toolbar icon or press `Command+Shift+Y` (`Ctrl+Shift+Y` on Windows/Lin
 
 ## Permissions
 
-- **`debugger`** — attaches to the active tab solely to run `Emulation.setEmulatedMedia` and detaches once returned to `default`.
+- **`activeTab`** — grants temporary access to the active tab only when you click the toolbar icon or press the shortcut.
+- **`scripting`** — injects `content.js` on demand to rewrite and restore `prefers-color-scheme` rules on the active tab.
 - **`storage`** — stores each tab's active scheme in `chrome.storage.session` so state survives service worker restarts.
 
 No browsing data is collected, stored persistently, or transmitted.
 
 ## Known caveats
 
-- **Debugging infobar:** Chrome displays a *"started debugging this browser"* banner whenever `chrome.debugger` is attached. This is expected Chromium behaviour (it can only be hidden locally by launching Chrome with `--silent-debugger-extension-api`).
-- **Restricted pages:** Chrome blocks debugger attachment on internal pages (`chrome://`, Chrome Web Store, and similar) or when DevTools is already attached to the same target.
-- **Cross-origin iframes (OOPIFs):** out-of-process iframes may not inherit `Emulation.setEmulatedMedia` from the top-level frame.
+- **Cross-origin stylesheets:** stylesheets served from another origin without CORS headers cannot be read or modified via CSSOM (`SecurityError`), so rules inside them remain unchanged.
+- **JavaScript theme detection:** sites that read `window.matchMedia('(prefers-color-scheme: dark)')` in JS rather than relying on CSS rules are unaffected.
+- **Restricted pages:** Chrome blocks script injection on internal pages (`chrome://`, Chrome Web Store, and similar).
+- **Navigation and reload:** reloading or navigating a tab discards the injected CSSOM changes, so the extension automatically resets that tab back to `default`.
 
 ## Licence
 
