@@ -1,5 +1,9 @@
 # Colour Scheme Toggle
 
+It takes too many steps to toggle dark/light mode. This extension adds a small button and keyboard shortcut to do just that on the actiuve tab.
+
+Great for testing when styling sites.
+
 A lightweight Manifest V3 Chrome extension that toggles `prefers-color-scheme` (`dark` / `light` / `default`) by rewriting CSS rules directly on the active tab — no `chrome.debugger` permission and no browser debugging banner. No build step, bundler, or external dependencies required.
 
 ## Features
