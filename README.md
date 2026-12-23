@@ -1,19 +1,14 @@
 # Colour Scheme Toggle
 
-It takes too many steps to toggle dark/light mode. This extension adds a small button and keyboard shortcut to do just that on the actiuve tab.
-
-Great for testing when styling sites.
-
-A lightweight Manifest V3 Chrome extension that toggles `prefers-color-scheme` (`dark` / `light` / `default`) by rewriting CSS rules directly on the active tab — no `chrome.debugger` permission and no browser debugging banner. No build step, bundler, or external dependencies required.
+A minimal Manifest V3 Chrome extension that toggles `prefers-color-scheme` and Chromium's Automatic Dark Mode on the active tab via the Chrome DevTools Protocol (`chrome.debugger`). It automatically detaches the moment you switch to another tab, with no build step or dependencies.
 
 ## Features
 
-- **Per-tab cycling:** steps through `default → dark → light → default` independently on each tab.
-- **No debugging banner:** rewrites accessible CSS rules via `activeTab` and `scripting` instead of attaching `chrome.debugger`.
-- **Broad CSS coverage:** handles `@media`, `@import`, nested CSS rules (`@supports`, `@layer`, `@container`, native nesting), `adoptedStyleSheets`, `<link>` / `<style>` / `<source>` `media` attributes, and pages declaring `color-scheme: light dark` (including `light-dark()`).
-- **Toolbar badge and tooltip:** displays a colour-coded `D` / `L` badge and hover tooltip reflecting the current override, noting when no accessible `prefers-color-scheme` rules were found.
+- **Active-tab only:** attaches to a single tab at a time and automatically detaches when you switch tabs.
+- **Four-state cycle:** `default → dark → auto-dark → light → default`.
+- **Works everywhere:** uses CDP emulation (`Emulation.setEmulatedMedia` and `Emulation.setAutoDarkModeOverride`), so cross-origin stylesheets, `window.matchMedia`, Shadow DOM, and iframes all respond.
+- **Toolbar badge and tooltip:** shows `D`, `A`, or `L` to indicate the active mode.
 - **Keyboard shortcut:** `Command+Shift+Y` on macOS or `Ctrl+Shift+Y` on Windows and Linux.
-- **Service worker resilient:** persists per-tab state in `chrome.storage.session`, guards rapid clicks with a per-tab lock, and resets automatically when a tab reloads or navigates.
 
 ## Installation
 
@@ -25,28 +20,28 @@ A lightweight Manifest V3 Chrome extension that toggles `prefers-color-scheme` (
 
 ## Usage
 
-Click the toolbar icon or press `Command+Shift+Y` (`Ctrl+Shift+Y` on Windows/Linux) to cycle the active tab's `prefers-color-scheme` rules. You can customise the shortcut at `chrome://extensions/shortcuts`.
+Click the toolbar icon or press `Command+Shift+Y` (`Ctrl+Shift+Y` on Windows/Linux) to cycle modes on the active tab. You can customise the shortcut at `chrome://extensions/shortcuts`.
 
-| Badge | State | Tooltip |
+| Badge | Mode | Behaviour |
 | --- | --- | --- |
-| *(blank)* | Default (OS / browser preference) | Toggle prefers-color-scheme (Default) |
-| `D` (slate) | Dark (`prefers-color-scheme: dark`) | Colour scheme: Dark (click for Light) |
-| `L` (amber) | Light (`prefers-color-scheme: light`) | Colour scheme: Light (click for Default) |
+| *(blank)* | Default | OS / browser preference (debugger detached) |
+| `D` (slate) | Dark | `prefers-color-scheme: dark` only |
+| `A` (violet) | Auto Dark | Chrome's Automatic Dark Mode (`Emulation.setAutoDarkModeOverride`) |
+| `L` (amber) | Light | `prefers-color-scheme: light` only |
+
+Switching to another tab automatically resets emulation and detaches the debugger.
 
 ## Permissions
 
-- **`activeTab`** — grants temporary access to the active tab only when you click the toolbar icon or press the shortcut.
-- **`scripting`** — injects `content.js` on demand to rewrite and restore `prefers-color-scheme` rules on the active tab.
-- **`storage`** — stores each tab's active scheme in `chrome.storage.session` so state survives service worker restarts.
+- **`debugger`** — attaches to the active tab solely to toggle `Emulation.setEmulatedMedia` and `Emulation.setAutoDarkModeOverride`, detaching on `default` or tab switch.
 
-No browsing data is collected, stored persistently, or transmitted.
+No browsing data is collected, stored, or transmitted.
 
 ## Known caveats
 
-- **Cross-origin stylesheets:** stylesheets served from another origin without CORS headers cannot be read or modified via CSSOM (`SecurityError`), so rules inside them remain unchanged.
-- **JavaScript theme detection:** sites that read `window.matchMedia('(prefers-color-scheme: dark)')` in JS rather than relying on CSS rules are unaffected.
-- **Restricted pages:** Chrome blocks script injection on internal pages (`chrome://`, Chrome Web Store, and similar).
-- **Navigation and reload:** reloading or navigating a tab discards the injected CSSOM changes, so the extension automatically resets that tab back to `default`.
+- **Debugging infobar:** Chrome displays a *"started debugging this browser"* banner while the debugger is attached. Because the extension auto-detaches on tab switch and on `default`, the banner only shows while a mode is active on the current tab. (It can only be suppressed locally with `--silent-debugger-extension-api`.)
+- **Restricted pages:** Chrome blocks debugger attachment on internal pages (`chrome://`, Chrome Web Store, and similar).
+- **DevTools conflict:** attaching fails if DevTools is already open and debugging the same tab.
 
 ## Licence
 
