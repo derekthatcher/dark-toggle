@@ -1,4 +1,5 @@
 # Colour Scheme Toggle
+It takes too many steps to toggle dark/light mode. This extension adds a small button and keyboard shortcut to cycle modes on the active tab.
 
 A minimal Manifest V3 Chrome extension that toggles `prefers-color-scheme` and Chromium's Automatic Dark Mode on the active tab via the Chrome DevTools Protocol (`chrome.debugger`). It automatically detaches the moment you switch to another tab, with no build step or dependencies.
 
